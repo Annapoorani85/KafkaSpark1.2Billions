@@ -1,8 +1,9 @@
-version: '3.8'
-
 services:
 
+  # -----------------------
   # 🔹 CONTROLLERS
+  # -----------------------
+
   kafka-controller-1:
     image: apache/kafka:3.8.1
     container_name: kafka-controller-1
@@ -12,8 +13,10 @@ services:
       KAFKA_LISTENERS: CONTROLLER://:9093
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-controller-1:9093,2@kafka-controller-2:9093,3@kafka-controller-3:9093
+      CLUSTER_ID: "test-cluster-123"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
     networks:
-      - kafak-net
+      - kafka-net
     volumes:
       - controller_data_1:/var/lib/kafka/data
 
@@ -21,16 +24,16 @@ services:
   kafka-controller-2:
     image: apache/kafka:3.8.1
     container_name: kafka-controller-2
-    depends_on:
-      - kafka-controller-1
     environment:
       KAFKA_NODE_ID: 2
       KAFKA_PROCESS_ROLES: controller
       KAFKA_LISTENERS: CONTROLLER://:9093
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-controller-1:9093,2@kafka-controller-2:9093,3@kafka-controller-3:9093
+      CLUSTER_ID: "test-cluster-123"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
     networks:
-      - kafak-net
+      - kafka-net
     volumes:
       - controller_data_2:/var/lib/kafka/data
 
@@ -38,21 +41,24 @@ services:
   kafka-controller-3:
     image: apache/kafka:3.8.1
     container_name: kafka-controller-3
-    depends_on:
-      - kafka-controller-2
     environment:
       KAFKA_NODE_ID: 3
       KAFKA_PROCESS_ROLES: controller
       KAFKA_LISTENERS: CONTROLLER://:9093
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-controller-1:9093,2@kafka-controller-2:9093,3@kafka-controller-3:9093
+      CLUSTER_ID: "test-cluster-123"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
     networks:
-      - kafak-net
+      - kafka-net
     volumes:
       - controller_data_3:/var/lib/kafka/data
 
 
-  # 🔹 BROKER (needed for Schema Registry)
+  # -----------------------
+  # 🔹 BROKERS
+  # -----------------------
+
   kafka-broker-1:
     image: apache/kafka:3.8.1
     container_name: kafka-broker-1
@@ -76,44 +82,122 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-controller-1:9093,2@kafka-controller-2:9093,3@kafka-controller-3:9093
 
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
       CLUSTER_ID: "test-cluster-123"
       KAFKA_LOG_DIRS: /var/lib/kafka/data
 
     networks:
-      - kafak-net
-
+      - kafka-net
     volumes:
-      - broker1_data:/var/lib/kafka/data
+      - broker_data_1:/var/lib/kafka/data
 
 
-  # 🔹 SCHEMA REGISTRY (Confluent 7.5)
+  kafka-broker-2:
+    image: apache/kafka:3.8.1
+    container_name: kafka-broker-2
+    depends_on:
+      - kafka-controller-1
+      - kafka-controller-2
+      - kafka-controller-3
+
+    ports:
+      - "9094:9092"
+
+    environment:
+      KAFKA_NODE_ID: 5
+      KAFKA_PROCESS_ROLES: broker
+
+      KAFKA_LISTENERS: PLAINTEXT://:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-broker-2:9092
+
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-controller-1:9093,2@kafka-controller-2:9093,3@kafka-controller-3:9093
+
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+      CLUSTER_ID: "test-cluster-123"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+
+    networks:
+      - kafka-net
+    volumes:
+      - broker_data_2:/var/lib/kafka/data
+
+
+  kafka-broker-3:
+    image: apache/kafka:3.8.1
+    container_name: kafka-broker-3
+    depends_on:
+      - kafka-controller-1
+      - kafka-controller-2
+      - kafka-controller-3
+
+    ports:
+      - "9095:9092"
+
+    environment:
+      KAFKA_NODE_ID: 6
+      KAFKA_PROCESS_ROLES: broker
+
+      KAFKA_LISTENERS: PLAINTEXT://:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-broker-3:9092
+
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-controller-1:9093,2@kafka-controller-2:9093,3@kafka-controller-3:9093
+
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+      CLUSTER_ID: "test-cluster-123"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+
+    networks:
+      - kafka-net
+    volumes:
+      - broker_data_3:/var/lib/kafka/data
+
+
+  # -----------------------
+  # 🔹 SCHEMA REGISTRY
+  # -----------------------
   schema-registry:
     image: confluentinc/cp-schema-registry:7.5.0
     container_name: schema-registry
     depends_on:
       - kafka-broker-1
+      - kafka-broker-2
+      - kafka-broker-3
 
     ports:
       - "8081:8081"
+#      - "9102:9102"   # JMX exporter port
 
     environment:
       SCHEMA_REGISTRY_HOST_NAME: schema-registry
       SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
-
-      # 🔑 Connects to Kafka broker (NOT controllers)
       SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka-broker-1:9092
 
+      # 🔑 Attach JMX exporter agent
+#      SCHEMA_REGISTRY_OPTS: >
+#        -javaagent:/opt/jmx-exporter/jmx_prometheus_javaagent.jar=9102:/opt/jmx-exporter/config.yml
+
+#    volumes:
+#      - ./jmx-exporter:/opt/jmx-exporter   # 👈 your local folder
+
     networks:
-      - kafak-net
-
-
+      - kafka-net
 volumes:
   controller_data_1:
   controller_data_2:
   controller_data_3:
-  broker1_data:
-
+  broker_data_1:
+  broker_data_2:
+  broker_data_3:
 
 networks:
-  kafak-net:
+  kafka-net:
     driver: bridge
